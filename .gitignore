@@ -1,0 +1,41 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.dsh-ops/
+dist/
+build/lfac/
+*.exe
+.venv/
+venv/
+.DS_Store
+Thumbs.db
+
+# ---- 音乐媒体与歌词：一律不入库（含第三方来源、无授权的内容）----
+Default track/*
+!Default track/.gitkeep
+*.flac
+*.wav
+*.aiff
+*.aif
+*.ape
+*.wv
+*.mp3
+*.m4a
+*.aac
+*.ogg
+*.opus
+*.dsf
+*.dff
+*.lrc
+*.txt.lrc
+
+# ---- 运行时数据 ----
+*.log
+*.tmp
+cache/
+covers/
+library.json
+
+# ---- 安装包产物（由 tools/build_installer.bat 生成，不提交二进制）----
+dist/installer/
+installer/Output/

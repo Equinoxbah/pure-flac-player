@@ -1,0 +1,7 @@
+PySide6-Essentials>=6.6
+soundfile>=0.12
+sounddevice>=0.4.6
+mutagen>=1.47
+numpy>=1.24
+soxr>=0.3.7
+zhconv>=1.4.3
