@@ -306,7 +306,8 @@ def lrc_save_path(track: Track) -> Path:
 
 # ------------------------------------------------------------------ 匹配规则
 # 在线歌词宁可显示「未收录」，也不要把别的歌的歌词硬塞进来。
-# 一个候选必须同时通过：版本标记、歌名相似度、歌手匹配、时长一致性 四道关。
+# 一个候选必须同时通过：歌名相似度、歌手匹配、时长一致性 三道关；
+# 版本标记（Live/翻唱/伴奏…）不拒绝，只在多条候选里降低优先级。
 
 _VARIANT_ASCII = ("live", "cover", "remix", "instrumental", "karaoke",
                   "demo", "acapella", "inst")
@@ -378,11 +379,14 @@ def _variant_mark(title: str) -> str:
 
 def _match_score(own_title: str, own_artist: str, own_dur: float,
                  cand_title: str, cand_artist: str, cand_dur: float) -> tuple[bool, float]:
-    """判断候选是否就是这首歌。返回 (是否可信, 打分用于多条合格候选中择优)。"""
-    # 1) 版本：候选是 Live/翻唱/伴奏，而本地标题没这层意思 → 直接丢
+    """判断候选是否就是这首歌。返回 (是否可信, 打分用于多条合格候选中择优).
+
+    硬性校验只有 歌名 / 歌手 / 时长 三条。Live、翻唱、伴奏等版本标记**不拒绝**，
+    只降低择优分：有些歌目前全网只有 Live 版，那这个 Live 版就是它。
+    """
+    # 1) 版本标记：记录扣分，不拒绝了之
     mark = _variant_mark(cand_title)
-    if mark and mark not in (own_title or "").lower():
-        return False, 0.0
+    variant_penalty = 1.2 if (mark and mark not in (own_title or "").lower()) else 0.0
 
     # 2) 歌名：归一化后高度相似（≥0.86）才算同一首
     t1, t2 = _norm_title(own_title), _norm_title(cand_title)
@@ -411,7 +415,7 @@ def _match_score(own_title: str, own_artist: str, own_dur: float,
             return False, 0.0
         dur_bonus = 2.5 if diff <= 2 else 1.2 if diff <= 6 else 0.3
 
-    score = t_ratio * 3.0 + (max(a_ratio, 0.0) * 2.0) + dur_bonus
+    score = t_ratio * 3.0 + (max(a_ratio, 0.0) * 2.0) + dur_bonus - variant_penalty
     return True, score
 
 
