@@ -1007,8 +1007,8 @@ class MainWindow(FramelessWindow):
             self._lyrics = None
             self.lyrics_view.set_lyrics(None)
             self.lyrics_view.set_empty_hint(
-                "没找到歌词\n可以点右上角「导入 .lrc」或「编辑」粘贴歌词")
-            self.lbl_lyric_info.setText("未找到歌词")
+                "未收录该歌曲的歌词\n可以点右上角「导入 .lrc」或「编辑」粘贴歌词")
+            self.lbl_lyric_info.setText("未收录歌词")
             if self._desktop_lyric is not None:
                 self._desktop_lyric.set_lyrics(None)
 

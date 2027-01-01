@@ -304,6 +304,117 @@ def lrc_save_path(track: Track) -> Path:
     return Path(track.path).with_suffix(".lrc")
 
 
+# ------------------------------------------------------------------ 匹配规则
+# 在线歌词宁可显示「未收录」，也不要把别的歌的歌词硬塞进来。
+# 一个候选必须同时通过：版本标记、歌名相似度、歌手匹配、时长一致性 四道关。
+
+_VARIANT_ASCII = ("live", "cover", "remix", "instrumental", "karaoke",
+                  "demo", "acapella", "inst")
+_VARIANT_CN = ("现场", "翻唱", "混音", "片段", "伴奏", "纯音乐", "清唱",
+               "改编", "试听", "铃声", "合唱")
+_BRACKETS_RE = re.compile(r"[\(（\[【\{][^\)）\]】\}]*[\)）\]】\}]")
+_ARTIST_SEP_RE = re.compile(r"[\s,，、/&;；+×]+")
+_FEAT_RE = re.compile(r"\b(?:feat|ft)\.?\s+", re.I)
+
+
+def _strip_brackets(s: str) -> str:
+    """去掉括号里的补充说明，如 (Live) / (《xx》主题曲) / [feat. xxx]。"""
+    return _BRACKETS_RE.sub(" ", s or "")
+
+
+def _norm_title(s: str) -> str:
+    """歌名归一化：去括号说明、去 feat 后缀、小写、只保留文字。"""
+    s = (s or "").lower()
+    s = _strip_brackets(s)
+    s = _FEAT_RE.sub(" ", s)
+    s = re.sub(r"\s*-\s*(?:live|remix|伴奏|纯音乐|片段).*$", " ", s)
+    return "".join(ch for ch in s if ch.isalnum())
+
+
+def _artist_names(s: str) -> list[str]:
+    """把「A, B / C」这类歌手串拆成单个名字并归一化。"""
+    s = _strip_brackets(s or "").lower()
+    s = _FEAT_RE.sub(" ", s)
+    out = []
+    for part in _ARTIST_SEP_RE.split(s):
+        part = "".join(ch for ch in part if ch.isalnum())
+        if part:
+            out.append(part)
+    return out
+
+
+def _artist_match(own_artist: str, cand_artist: str) -> float:
+    """本地歌手 vs 候选歌手的匹配度 0..1；本地没有歌手信息时返回 -1。"""
+    own = _artist_names(own_artist)
+    if not own:
+        return -1.0
+    cand = _artist_names(cand_artist)
+    if not cand:
+        return 0.0
+    best = 0.0
+    for a in own:
+        for b in cand:
+            if a == b:
+                return 1.0
+            if len(a) >= 2 and len(b) >= 2 and (a in b or b in a):
+                best = max(best, 0.9)
+            else:
+                best = max(best, difflib.SequenceMatcher(None, a, b).ratio() * 0.95)
+    return best
+
+
+def _variant_mark(title: str) -> str:
+    """标题里带的版本标记（Live / 伴奏 / 翻唱…），没有返回空串。"""
+    low = (title or "").lower()
+    bracket = " ".join(_BRACKETS_RE.findall(low))
+    for m in _VARIANT_ASCII:
+        if re.search(r"(?<![a-z])" + re.escape(m) + r"(?![a-z])", low):
+            return m
+    for m in _VARIANT_CN:
+        if m in bracket or m in low.replace(" ", ""):
+            return m
+    return ""
+
+
+def _match_score(own_title: str, own_artist: str, own_dur: float,
+                 cand_title: str, cand_artist: str, cand_dur: float) -> tuple[bool, float]:
+    """判断候选是否就是这首歌。返回 (是否可信, 打分用于多条合格候选中择优)。"""
+    # 1) 版本：候选是 Live/翻唱/伴奏，而本地标题没这层意思 → 直接丢
+    mark = _variant_mark(cand_title)
+    if mark and mark not in (own_title or "").lower():
+        return False, 0.0
+
+    # 2) 歌名：归一化后高度相似（≥0.86）才算同一首
+    t1, t2 = _norm_title(own_title), _norm_title(cand_title)
+    if not t1 or not t2:
+        return False, 0.0
+    t_ratio = difflib.SequenceMatcher(None, t1, t2).ratio()
+    if t_ratio < 0.86:
+        return False, 0.0
+
+    # 3) 歌手：本地有歌手信息时必须对得上
+    a_ratio = _artist_match(own_artist, cand_artist)
+    if a_ratio < 0:
+        # 本地没有歌手标签：只允许歌名完全一致 + 时长贴近
+        if t_ratio < 1.0:
+            return False, 0.0
+        if not (own_dur and cand_dur) or abs(float(cand_dur) - float(own_dur)) > 5:
+            return False, 0.0
+    elif a_ratio < 0.8:
+        return False, 0.0
+
+    # 4) 时长：两边都有值时不能差太多
+    dur_bonus = 0.0
+    if own_dur and cand_dur:
+        diff = abs(float(cand_dur) - float(own_dur))
+        if diff > 12:
+            return False, 0.0
+        dur_bonus = 2.5 if diff <= 2 else 1.2 if diff <= 6 else 0.3
+
+    score = t_ratio * 3.0 + (max(a_ratio, 0.0) * 2.0) + dur_bonus
+    return True, score
+
+
 # ------------------------------------------------------------------ 在线
 class LyricSignals(QObject):
     finished = Signal(str, object, bool)   # path, Lyrics|None, 是否网络/服务器故障
@@ -405,31 +516,22 @@ class OnlineLyricJob(QRunnable):
         return ly if ly.lines else None
 
     def _pick_netease(self, songs: list[dict], dur: int) -> Optional[dict]:
-        """在搜索结果里挑最像原曲的一条（排除现场版/翻唱/片段）。"""
+        """在搜索结果里挑出确实是这首歌的一条；没有合格候选就返回 None。"""
         best, best_score = None, 0.0
-        low_title = self.title.lower()
         for s in songs:
             nm = str(s.get("name") or "")
             an = ",".join(str(a.get("name") or "") for a in (s.get("artists") or []))
             if not nm:
                 continue
-            score = difflib.SequenceMatcher(None, nm.lower(), low_title).ratio() * 3.0
-            if self.artist:
-                score += difflib.SequenceMatcher(None, an.lower(),
-                                                 self.artist.lower()).ratio() * 2.0
             d = s.get("duration")
-            if dur and d:
-                diff = abs(float(d) / 1000.0 - dur)
-                score += 2.5 if diff <= 2 else 1.2 if diff <= 6 else 0.0 if diff <= 15 else -1.5
-            # 原曲标题里没有的版本标记，命中就扣分
-            low = nm.lower()
-            for mark in ("live", "cover", "翻唱", "remix", "混音", "片段", "伴奏", "纯音乐"):
-                if mark in low and mark not in low_title:
-                    score -= 1.2
-                    break
+            cand_dur = float(d) / 1000.0 if d else 0.0
+            ok, score = _match_score(self.title, self.artist, self.track.duration,
+                                     nm, an, cand_dur)
+            if not ok:
+                continue
             if score > best_score:
                 best, best_score = s, score
-        return best if best_score >= 2.2 else None
+        return best
 
     def _fetch_lrclib(self) -> Optional[Lyrics]:
         dur = int(round(self.track.duration)) if self.track.duration else 0
@@ -455,28 +557,27 @@ class OnlineLyricJob(QRunnable):
         return None
 
     def _pick(self, items: list[dict], dur: int) -> Optional[dict]:
+        """LRCLIB 搜索结果：同样必须通过歌名/歌手/时长/版本四道关。"""
         best, best_score = None, 0.0
         for it in items:
-            if not (it.get("syncedLyrics") or it.get("plainLyrics")):
+            body = it.get("syncedLyrics") or it.get("plainLyrics") or ""
+            if not body.strip():
                 continue
-            score = 0.0
             tn = str(it.get("trackName") or "")
             an = str(it.get("artistName") or "")
-            score += difflib.SequenceMatcher(None, tn.lower(), self.title.lower()).ratio() * 3.0
-            if self.artist:
-                score += difflib.SequenceMatcher(None, an.lower(), self.artist.lower()).ratio() * 2.0
-            d = it.get("duration")
-            if dur and d:
-                diff = abs(float(d) - dur)
-                score += 2.5 if diff <= 2 else 1.2 if diff <= 6 else 0.0 if diff <= 15 else -1.5
+            cd = it.get("duration")
+            cand_dur = float(cd) if cd else 0.0
+            ok, score = _match_score(self.title, self.artist, self.track.duration,
+                                     tn, an, cand_dur)
+            if not ok:
+                continue
+            # 同是合格候选时：带时间轴的优先，简体优先
             if it.get("syncedLyrics"):
                 score += 0.8
-            # 同样是这首歌时，简体歌词优先（繁体看着累）
-            body = it.get("syncedLyrics") or it.get("plainLyrics") or ""
             score -= min(2.0, _trad_score(body) * 0.02)
             if score > best_score:
                 best, best_score = it, score
-        return best if best_score >= 2.2 else None
+        return best
 
     def _build(self, d: dict) -> Optional[Lyrics]:
         synced = d.get("syncedLyrics") or ""

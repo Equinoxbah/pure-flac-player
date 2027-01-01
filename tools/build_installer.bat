@@ -3,7 +3,7 @@ REM ============================================================
 REM  FLAC Player - build the single-file installer
 REM
 REM  Steps:  build_exe.bat  ->  ISCC installer\pureflac.iss
-REM  Output: dist\installer\PureFLAC-Setup-1.0.0.exe
+REM  Output: dist\installer\PureFLAC-Setup-1.0.1.exe
 REM
 REM  可选环境变量：
 REM      set FLACPY=D:\Python\Python314\python.exe

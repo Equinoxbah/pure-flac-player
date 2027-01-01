@@ -33,7 +33,9 @@
   1. **网易云音乐**（国内快，通常直接给逐行时间轴）
   2. [LRCLIB](https://lrclib.net)（免费、无需 Key，覆盖国际曲目）
 
-  都按「歌名 + 歌手 + 时长」精确匹配，会自动避开现场版 / 翻唱 / 片段；
+  采用**严格匹配**：必须同时通过 歌名相似度、歌手匹配、时长一致性、版本标记 四道关，
+  任一关不过就丢弃该候选；两个来源都没有合格结果时，明确显示「未收录该歌曲的歌词」，
+  绝不拿别的歌（同名不同歌手、Live、翻唱、伴奏等）的歌词硬凑。
   拿不到带时间轴的版本时退回纯文本并自动均分时间。在线歌词统一转成**简体**显示，
   并会去掉开头的「作词 : xxx」这类制作人员行。
 - 当前歌词来自哪个源，歌词页左上角会标出来（如「在线 · 网易云音乐」）
@@ -85,7 +87,7 @@ python run.pyw "Default track\某首歌.flac"       # 直接播放指定文件
 
 ```bash
 tools\build_installer.bat     # 先打 exe，再编译安装包
-                              # → dist\installer\PureFLAC-Setup-1.0.0.exe
+                              # → dist\installer\PureFLAC-Setup-1.0.1.exe
 ```
 
 依赖：Python 3.10+（含 `PySide6`、`numpy`、`PyInstaller`、`Pillow`）+ [Inno Setup 6](https://jrsoftware.org/isdl.php)。

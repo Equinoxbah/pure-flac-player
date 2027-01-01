@@ -9,7 +9,7 @@
 
 #define AppName        "FLAC播放器"
 #define AppNameEn      "PureFLAC"
-#define AppVersion     "1.0.0"
+#define AppVersion     "1.0.1"
 #define AppPublisher   "Equinoxbah"
 #define AppURL         "https://github.com/Equinoxbah/pure-flac-player"
 #define AppExeName     "FLAC Player.exe"
